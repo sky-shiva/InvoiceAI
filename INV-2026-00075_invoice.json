@@ -1,0 +1,71 @@
+{
+  "document_type": "invoice",
+  "fields": {
+    "invoice_number": {
+      "value": "INV-2026-00075",
+      "confidence": 0.97
+    },
+    "invoice_date": {
+      "value": "2026-08-12",
+      "confidence": 0.97
+    },
+    "supplier_name": {
+      "value": "Northstar Facilities LLC",
+      "confidence": 0.97
+    },
+    "supplier_address": {
+      "value": "Site Riverside Branch",
+      "confidence": 0.97
+    },
+    "supplier_phone": {
+      "value": "+1 (202) 555-0110",
+      "confidence": 0.97
+    },
+    "work_order_reference": {
+      "value": "WO-800075",
+      "confidence": 0.97
+    },
+    "currency": {
+      "value": "USD",
+      "confidence": 0.97
+    },
+    "payment_terms": {
+      "value": "Net 30",
+      "confidence": 0.97
+    },
+    "subtotal": {
+      "value": "$90.00",
+      "confidence": 0.41
+    },
+    "tax_amount": {
+      "value": "$360.00",
+      "confidence": 0.42
+    },
+    "total_amount": {
+      "value": "$360.00",
+      "confidence": 0.58
+    }
+  },
+  "line_items": [
+    {
+      "description": "Safe-deposit lock maintenance",
+      "quantity": "4",
+      "unit_rate": "$90.00",
+      "line_amount": "$360.00",
+      "confidence": 0.89
+    }
+  ],
+  "extraction_confidence": {
+    "score": 0.85,
+    "needs_review": true,
+    "issues": [
+      "invoice_date found in a second pass",
+      "line items add up to 360.00 but subtotal is 90.00",
+      "subtotal + tax_amount = 450.00 but total_amount is 360.00",
+      "document is marked: NOT FOR PAYMENT",
+      "low confidence: subtotal (0.41)",
+      "low confidence: tax_amount (0.42)",
+      "low confidence: total_amount (0.58)"
+    ]
+  }
+}

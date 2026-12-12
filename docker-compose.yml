@@ -1,0 +1,69 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: smartinvoice-api
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_PATH: /app/data/smartinvoice.db
+      OUTPUT_DIR: /app/outputs
+      UPLOAD_DIR: /app/data/uploads
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      EMAIL_AUTO_SEND_ENABLED: ${EMAIL_AUTO_SEND_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mock_mailbox}
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+      - ./config:/app/config:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: smartinvoice-ui
+    command:
+      [
+        "streamlit",
+        "run",
+        "app.py",
+        "--server.address=0.0.0.0",
+        "--server.port=8501",
+        "--server.headless=true"
+      ]
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_PATH: /app/data/smartinvoice.db
+      OUTPUT_DIR: /app/outputs
+      UPLOAD_DIR: /app/data/uploads
+      API_BASE_URL: http://api:8000
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      EMAIL_AUTO_SEND_ENABLED: ${EMAIL_AUTO_SEND_ENABLED:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-mock_mailbox}
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+      - ./config:/app/config:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
