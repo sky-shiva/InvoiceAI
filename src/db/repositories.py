@@ -41,22 +41,28 @@ class WorkOrderRepository:
             conn.execute(
                 """
                 INSERT INTO work_orders (
-                    wo_number, vendor_name, vendor_email, supplier_id,
-                    contract_reference, service_category, site_location,
+                    wo_number, vendor_name, vendor_email, customer_name, supplier_id,
+                    contract_reference, service_category, site_location, branch_name,
+                    field_ticket_ref, authorized_scope, document_warning,
                     description, issue_date, start_date, completion_deadline,
                     completion_date, status, currency, approved_amount,
                     completion_notes, classification, is_retrospective,
                     created_at, updated_at, version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     wo_number,
                     data["vendor_name"],
                     data.get("vendor_email"),
+                    data.get("customer_name"),
                     data.get("supplier_id"),
                     data.get("contract_reference"),
                     data.get("service_category", "Facilities Maintenance"),
                     data.get("site_location"),
+                    data.get("branch_name") or data.get("site_location"),
+                    data.get("field_ticket_ref"),
+                    data.get("authorized_scope"),
+                    data.get("document_warning"),
                     data["description"],
                     data["issue_date"],
                     data["start_date"],
@@ -190,10 +196,15 @@ class WorkOrderRepository:
         allowed_fields = {
             "vendor_name",
             "vendor_email",
+            "customer_name",
             "supplier_id",
             "contract_reference",
             "service_category",
             "site_location",
+            "branch_name",
+            "field_ticket_ref",
+            "authorized_scope",
+            "document_warning",
             "description",
             "issue_date",
             "start_date",
@@ -207,7 +218,7 @@ class WorkOrderRepository:
             "is_retrospective",
         }
 
-        merged = {k: existing[k] for k in allowed_fields}
+        merged = {k: existing.get(k) for k in allowed_fields}
         for k, v in updates.items():
             if k in allowed_fields and v is not None:
                 if k == "approved_amount":
@@ -225,9 +236,10 @@ class WorkOrderRepository:
             conn.execute(
                 """
                 UPDATE work_orders SET
-                    vendor_name = ?, vendor_email = ?, supplier_id = ?,
+                    vendor_name = ?, vendor_email = ?, customer_name = ?, supplier_id = ?,
                     contract_reference = ?, service_category = ?, site_location = ?,
-                    description = ?, issue_date = ?, start_date = ?,
+                    branch_name = ?, field_ticket_ref = ?, authorized_scope = ?,
+                    document_warning = ?, description = ?, issue_date = ?, start_date = ?,
                     completion_deadline = ?, completion_date = ?, status = ?,
                     currency = ?, approved_amount = ?, completion_notes = ?,
                     classification = ?, is_retrospective = ?, updated_at = ?,
@@ -237,10 +249,15 @@ class WorkOrderRepository:
                 (
                     merged["vendor_name"],
                     merged["vendor_email"],
+                    merged["customer_name"],
                     merged["supplier_id"],
                     merged["contract_reference"],
                     merged["service_category"],
                     merged["site_location"],
+                    merged["branch_name"],
+                    merged["field_ticket_ref"],
+                    merged["authorized_scope"],
+                    merged["document_warning"],
                     merged["description"],
                     merged["issue_date"],
                     merged["start_date"],
@@ -506,6 +523,34 @@ class InvoiceRepository:
                 "SELECT * FROM invoice_records WHERE case_id = ?", (case_id,)
             ).fetchone()
             return self._hydrate(row) if row else None
+
+    def get_by_file_hash(self, file_hash: str) -> dict[str, Any] | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM invoice_records WHERE file_hash = ? ORDER BY created_at ASC LIMIT 1",
+                (file_hash,),
+            ).fetchone()
+            return self._hydrate(row) if row else None
+
+    def find_cases_by_wo(self, wo_number: str) -> list[dict[str, Any]]:
+        norm_target = "".join(ch for ch in wo_number.upper() if ch.isalnum())
+        if not norm_target:
+            return []
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM invoice_records WHERE wo_number IS NOT NULL ORDER BY created_at ASC"
+            ).fetchall()
+            matched = []
+            for r in rows:
+                cand = str(r["wo_number"] or "")
+                if "".join(ch for ch in cand.upper() if ch.isalnum()) == norm_target:
+                    matched.append(self._hydrate(r))
+            return matched
+
+    def delete_case(self, case_id: str) -> bool:
+        with self.db.connection() as conn:
+            cur = conn.execute("DELETE FROM invoice_records WHERE case_id = ?", (case_id,))
+            return cur.rowcount > 0
 
     def list_records(
         self,
@@ -994,3 +1039,35 @@ def seed_sample_data(db: DatabaseManager) -> None:
             """,
             gl_mappings,
         )
+
+
+def reset_all_data(db: DatabaseManager, output_dir: Any = None) -> dict[str, int]:
+    """Delete all processed invoices, Work Orders, batches, SAP payloads, email logs, and audit logs."""
+    tables = [
+        "sap_payment_requests",
+        "email_logs",
+        "audit_logs",
+        "invoice_records",
+        "invoice_batches",
+        "work_order_items",
+        "work_order_versions",
+        "work_orders",
+    ]
+    deleted_counts: dict[str, int] = {}
+    with db.connection() as conn:
+        for tbl in tables:
+            cur = conn.execute(f"DELETE FROM {tbl}")
+            deleted_counts[tbl] = cur.rowcount
+
+    if output_dir is not None:
+        from pathlib import Path
+
+        out_path = Path(output_dir)
+        if out_path.is_dir():
+            removed_reports = 0
+            for xlsx in out_path.glob("*.xlsx"):
+                xlsx.unlink(missing_ok=True)
+                removed_reports += 1
+            deleted_counts["excel_reports"] = removed_reports
+
+    return deleted_counts

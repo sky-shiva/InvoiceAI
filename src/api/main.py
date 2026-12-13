@@ -30,6 +30,7 @@ from src.db.repositories import (
     MasterDataRepository,
     SapRepository,
     WorkOrderRepository,
+    reset_all_data,
     seed_sample_data,
 )
 from src.services.email_service import EmailService
@@ -410,3 +411,35 @@ def list_audit_logs(
     db: DatabaseManager = Depends(get_db),
 ) -> list[dict[str, Any]]:
     return AuditRepository(db).list_logs(case_id=case_id, entity_type=entity_type)
+
+
+@app.delete("/api/v1/invoices/{case_id}")
+def delete_invoice_case(case_id: str, db: DatabaseManager = Depends(get_db)) -> dict[str, Any]:
+    if not InvoiceRepository(db).delete_case(case_id):
+        raise HTTPException(status_code=404, detail=f"Case '{case_id}' not found.")
+    AuditRepository(db).log("INVOICE_CASE", case_id, "DELETED", actor="api")
+    return {"deleted": case_id}
+
+
+@app.post("/api/v1/invoices/reverify-all")
+def reverify_all_invoices(pipeline: VerificationPipeline = Depends(get_pipeline)) -> list[dict[str, Any]]:
+    records = pipeline.invoice_repo.list_records(limit=500)
+    updated = []
+    for rec in records:
+        if isinstance(rec.get("extraction_json"), dict):
+            updated.append(
+                pipeline.process_extracted_json(
+                    extraction=rec["extraction_json"],
+                    filename=rec["filename"],
+                    file_hash=rec["file_hash"],
+                    batch_id=rec.get("batch_id"),
+                    actor="api_reverify_all",
+                )
+            )
+    return updated
+
+
+@app.post("/api/v1/admin/reset-data")
+def admin_reset_data(db: DatabaseManager = Depends(get_db)) -> dict[str, Any]:
+    counts = reset_all_data(db, output_dir=get_settings().output_dir)
+    return {"status": "reset_complete", "deleted": counts}

@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -75,6 +77,16 @@ class Settings:
     )
     semantic_llm_model: str = field(
         default_factory=lambda: os.getenv("SEMANTIC_LLM_MODEL", os.getenv("OLLAMA_MODEL", "llama3.2"))
+    )
+
+    # Security & NeMo Guardrails
+    guardrails_enabled: bool = field(
+        default_factory=lambda: _env_bool("GUARDRAILS_ENABLED", True)
+    )
+    guardrails_config_dir: Path = field(
+        default_factory=lambda: _resolve_path(
+            os.getenv("GUARDRAILS_CONFIG_DIR", ""), "config/guardrails"
+        )
     )
 
     # Thresholds

@@ -33,7 +33,7 @@ inject_styles()
 
 
 @st.cache_resource
-def init_app_resources():
+def init_app_resources(_cache_version: str = "v2_guardrails"):
     settings = get_settings()
     settings.ensure_directories()
     db = get_db_manager(settings.database_path)
@@ -43,6 +43,9 @@ def init_app_resources():
 
 
 settings, db, pipeline = init_app_resources()
+if not hasattr(pipeline, "guardrails"):
+    st.cache_resource.clear()
+    st.rerun()
 
 NAV_SECTIONS = [
     "Dashboard",
@@ -69,7 +72,17 @@ with st.sidebar:
     )
     st.caption(f"Email Provider: `{settings.email_provider}`")
     st.caption(f"Ollama Model: `{settings.ollama_model}`")
+    guardrails_mode = getattr(
+        getattr(pipeline, "guardrails", None),
+        "engine_mode",
+        "deterministic_colang_policy",
+    )
+    st.caption(f"Guardrails: `{guardrails_mode}`")
     st.caption(f"DB: `{settings.database_path.name}`")
+    if st.button("Reload Config / Clear Cache", use_container_width=True):
+        get_settings.cache_clear()
+        st.cache_resource.clear()
+        st.rerun()
 
 if section == "Dashboard":
     render_dashboard(db)

@@ -9,6 +9,7 @@ from typing import Any
 
 from config.settings import PolicyConfig, Settings, get_policy, get_settings
 from src.db.repositories import AuditRepository, EmailLogRepository, InvoiceRepository, MasterDataRepository
+from src.services.guardrails import SecurityGuardrailsEngine
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,7 @@ class EmailService:
         self.audit_repo = audit_repo
         self.settings = settings or get_settings()
         self.policy = policy or get_policy()
+        self.guardrails = SecurityGuardrailsEngine(self.settings.guardrails_config_dir)
 
     def select_template_key(self, record: dict[str, Any]) -> str:
         classification = record.get("classification", "")
@@ -196,14 +198,30 @@ class EmailService:
             "verification_completed": roles.get("approved", "Accounts Payable Specialist"),
         }
 
-        # For verified vendor exceptions where WO exists and vendor is trusted, prefer WO vendor_email
-        # except for vendor_mismatch / duplicate / internal review where Contact Directory handles escalation.
+        # 1. Trusted Work Order vendor email (for verified vendor exceptions/confirmations)
         if (
             template_key in {"verification_completed", "amount_discrepancy", "missing_completion"}
             and work_order
             and work_order.get("vendor_email")
         ):
-            return str(work_order["vendor_email"]), str(work_order.get("vendor_name") or "Vendor Billing Team")
+            ok, _ = self.guardrails.validate_email_recipient(str(work_order["vendor_email"]))
+            if ok:
+                return str(work_order["vendor_email"]), str(work_order.get("vendor_name") or "Vendor Billing Team")
+
+        # 2. Guardrailed extracted invoice email fallback ONLY for non-approval exception notices
+        # when no Work Order vendor_email is available
+        if (
+            template_key != "verification_completed"
+            and self.policy.email_policy.get("allow_extracted_email_fallback", True)
+        ):
+            fields = (record.get("extraction_json") or {}).get("fields") or {}
+            for key in ("supplier_email", "vendor_email", "email"):
+                entry = fields.get(key)
+                if isinstance(entry, dict) and entry.get("value"):
+                    cand = str(entry["value"]).strip()
+                    ok, _ = self.guardrails.validate_email_recipient(cand)
+                    if ok:
+                        return cand, str(record.get("supplier_name") or "Vendor Contact")
 
         target_role = role_map.get(template_key, "Accounts Payable Reviewer")
         contact = self.master_repo.get_contact_by_role(target_role)
@@ -295,13 +313,26 @@ class EmailService:
         else:
             raise ValueError("Either email_id or payload must be provided.")
 
-        # Safety rule: block payment approval emails if invoice failed validation
-        if email_entry.get("template_name") == "verification_completed" and email_entry.get("case_id"):
+        # Safety & NeMo Guardrails check: block payment approval emails if invoice failed validation,
+        # and verify email recipient & body contain no injection or disallowed domain.
+        wf_state = "UNKNOWN"
+        if email_entry.get("case_id"):
             rec = self.invoice_repo.get_by_case_id(email_entry["case_id"])
-            if rec and rec.get("workflow_state") != "AUTO_APPROVE":
-                raise PermissionError(
-                    "Blocked: Cannot send payment approval confirmation when invoice has not passed validation."
-                )
+            if rec:
+                wf_state = rec.get("workflow_state", "UNKNOWN")
+
+        rec_ok, rec_msg = self.guardrails.validate_email_recipient(email_entry.get("recipient"))
+        if not rec_ok:
+            raise PermissionError(f"Email recipient blocked by guardrail: {rec_msg}")
+
+        content_ok, content_msg = self.guardrails.validate_email_content(
+            subject=email_entry["subject"],
+            body=email_entry["body"],
+            template_name=email_entry.get("template_name", ""),
+            workflow_state=wf_state,
+        )
+        if not content_ok:
+            raise PermissionError(content_msg)
 
         provider = self.settings.email_provider.lower()
         if provider == "smtp":

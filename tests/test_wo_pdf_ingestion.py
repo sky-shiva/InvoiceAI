@@ -137,3 +137,54 @@ def test_invoice_wo_lookup_across_db_and_missing_wo_message(test_settings, polic
     assert rec_match["comparison_json"]["wo_found"] is True
     assert rec_match["wo_number"] == "WO-550011"
     assert rec_match["workflow_state"] == "AUTO_APPROVE"
+
+
+def test_upload_invoice_before_wo_then_upload_wo_updates_same_record_no_duplicate(test_settings, policy):
+    fresh_db = DatabaseManager(test_settings.database_path)
+    seed_sample_data(fresh_db)
+    pipeline = VerificationPipeline(db=fresh_db, settings=test_settings, policy=policy)
+
+    # Step 1: Upload invoice BEFORE Work Order -> WO_NOT_FOUND
+    ext = make_extraction(
+        invoice_number="INV-LATE-WO-1",
+        invoice_date="2026-08-12",
+        wo_ref="WO-777001",
+        total_amount="$300.00",
+        subtotal="$300.00",
+        description="Vault lock overhaul",
+        line_items=[{"description": "Vault lock overhaul", "quantity": "2", "unit_rate": "$150.00", "line_amount": "$300.00", "confidence": 0.96}],
+    )
+    r1 = pipeline.process_extracted_json(ext, "late_wo.pdf", "hash_late_wo_1")
+    assert r1["case_id"] == "INV-LATE-WO-1"
+    assert r1["workflow_state"] == "HOLD"
+    assert "WO_NOT_FOUND" in r1["comparison_json"]["flags"]
+
+    # Step 2: Upload matching Work Order PDF -> automatically re-verifies waiting invoice in place!
+    def fake_wo_ext(_fname: str, _raw: bytes):
+        return WorkOrderPDFExtractor.normalize_extracted_wo(
+            {
+                "wo_number": "WO-777001",
+                "vendor_name": "Northstar Facilities LLC",
+                "vendor_email": "billing@northstar-facilities.example.com",
+                "description": "Vault lock overhaul",
+                "issue_date": "2026-08-01",
+                "completion_deadline": "2026-08-25",
+                "completion_date": "2026-08-12",
+                "status": "COMPLETED",
+                "currency": "USD",
+                "approved_amount": "300.00",
+                "completion_notes": "Signed off.",
+                "items": [{"description": "Vault lock overhaul", "quantity": "2", "unit": "unit", "unit_price": "150.00"}],
+            }
+        )
+
+    wo_svc = WorkOrderIngestionService(fresh_db, settings=test_settings, extractor_fn=fake_wo_ext)
+    ingest_res = wo_svc.ingest_files([("WO-777001.pdf", b"%PDF-wo")])
+    assert ingest_res[0]["reverified_cases"] == ["INV-LATE-WO-1"]
+
+    # Step 3: Re-uploading same invoice PDF does NOT create duplicate or increase count
+    r2 = pipeline.process_extracted_json(ext, "late_wo.pdf", "hash_late_wo_1")
+    assert r2["case_id"] == "INV-LATE-WO-1"
+    assert r2["workflow_state"] == "AUTO_APPROVE"
+    assert r2["payment_request_json"]["sap_payment_generated"] is True
+    assert len(pipeline.invoice_repo.list_records()) == 1

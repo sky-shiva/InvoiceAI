@@ -30,7 +30,7 @@ def test_overbilling_600_wo_vs_80000_invoice_never_approved(db, test_settings, p
         ],
     )
     rec = pipeline.process_extracted_json(ext, "overbill.pdf", "hash_over_80k")
-    assert rec["workflow_state"] == "HOLD"
+    assert rec["workflow_state"] == "REJECT"
     assert rec["classification"] == "Financial / Overbilling Discrepancy"
     assert "OVERBILLED" in rec["comparison_json"]["flags"]
 
@@ -56,8 +56,8 @@ def test_cumulative_billing_exceeds_wo_limit(db, test_settings, policy):
     r1 = pipeline.process_extracted_json(ext1, "cum1.pdf", "hash_cum_1")
     r2 = pipeline.process_extracted_json(ext2, "cum2.pdf", "hash_cum_2")
 
-    assert r1["workflow_state"] in {"NEEDS_REVIEW", "AUTO_APPROVE"}
-    assert r2["workflow_state"] == "HOLD"
+    assert r1["workflow_state"] in {"HOLD", "NEEDS_REVIEW", "AUTO_APPROVE"}
+    assert r2["workflow_state"] == "REJECT"
     assert "CUMULATIVE_OVERBILLING" in r2["comparison_json"]["flags"]
 
 
@@ -69,7 +69,7 @@ def test_currency_and_tax_arithmetic_mismatch(db, test_settings, policy):
         wo_ref="WO-800074",
     )
     rec_cur = pipeline.process_extracted_json(ext_cur, "eur.pdf", "hash_eur_1")
-    assert rec_cur["workflow_state"] == "HOLD"
+    assert rec_cur["workflow_state"] == "REJECT"
     assert rec_cur["classification"] == "Financial / Overbilling Discrepancy"
 
     ext_tax = make_extraction(
@@ -80,7 +80,7 @@ def test_currency_and_tax_arithmetic_mismatch(db, test_settings, policy):
         total_amount="$360.00",
     )
     rec_tax = pipeline.process_extracted_json(ext_tax, "tax.pdf", "hash_tax_1")
-    assert rec_tax["workflow_state"] in {"HOLD", "NEEDS_REVIEW"}
+    assert rec_tax["workflow_state"] == "REJECT"
     assert rec_tax["classification"] == "Tax Mismatch"
 
 
@@ -106,7 +106,7 @@ def test_cancelled_and_expired_and_pending_wo(db, test_settings, policy):
         "cancel.pdf",
         "hash_canc",
     )
-    assert r_cancel["workflow_state"] == "HOLD"
+    assert r_cancel["workflow_state"] == "REJECT"
     assert r_cancel["classification"] == "Work Order Mismatch"
 
     # Expired WO-800083
@@ -122,7 +122,7 @@ def test_cancelled_and_expired_and_pending_wo(db, test_settings, policy):
         "exp.pdf",
         "hash_exp",
     )
-    assert r_exp["workflow_state"] == "HOLD"
+    assert r_exp["workflow_state"] == "REJECT"
     assert r_exp["classification"] == "Work Order Mismatch"
 
     # Pending completion WO-800081 (status=ACTIVE, completion_date=None)
@@ -153,6 +153,6 @@ def test_missing_fields_and_malformed_amount(db, test_settings, policy):
         wo_ref="WO-800074",
     )
     rec = pipeline.process_extracted_json(ext, "malformed.pdf", "hash_malformed")
-    assert rec["workflow_state"] == "NEEDS_REVIEW"
+    assert rec["workflow_state"] == "HOLD"
     assert rec["classification"] == "Missing Information"
     assert rec["invoice_amount"] is None

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from config.settings import Settings, get_settings
-from extractor import InvoiceExtractor
+from extractor import InvoiceExtractor, read_pdf_text
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +211,13 @@ class ExtractorAdapter:
         try:
             tmp_path.write_bytes(pdf_bytes)
             extractor = self._get_extractor()
-            return extractor.extract(tmp_path, verbose=verbose, force=force)
+            result = extractor.extract(tmp_path, verbose=verbose, force=force)
+            try:
+                doc_text, _ = read_pdf_text(tmp_path)
+                result["document_text"] = doc_text
+            except Exception:  # noqa: BLE001
+                pass
+            return result
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

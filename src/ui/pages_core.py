@@ -9,7 +9,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from config.settings import PROJECT_ROOT
+from config.settings import PROJECT_ROOT, get_settings
 from src.db.database import DatabaseManager
 from src.db.repositories import (
     BatchRepository,
@@ -17,6 +17,7 @@ from src.db.repositories import (
     MasterDataRepository,
     SapRepository,
     WorkOrderRepository,
+    reset_all_data,
 )
 from src.services.batch_processor import compute_sha256
 from src.services.pipeline import VerificationPipeline
@@ -90,9 +91,31 @@ def render_dashboard(db: DatabaseManager) -> None:
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:
         st.info(
-            "No invoices processed yet. Go to **Invoice Processing** to upload PDFs/ZIPs or run the "
-            "built-in synthetic UC05 sample invoices."
+            "No invoices processed yet. First upload Work Order PDF(s) in **Work Order Management**, "
+            "then upload Invoice PDF(s) in **Invoice Processing**."
         )
+
+    with st.expander("Database & Output Cleanup (Reset Whole Data)"):
+        st.warning(
+            "This permanently clears all uploaded Work Orders, processed invoices, mock SAP payloads, "
+            "email logs, audit logs, and generated Excel reports in `outputs/`."
+        )
+        confirm_reset = st.checkbox("Confirm permanent data reset", key="confirm_reset_all")
+        if st.button("Clear / Reset All Data", type="secondary", disabled=not confirm_reset):
+            counts = reset_all_data(db, output_dir=get_settings().output_dir)
+            for k in (
+                "last_batch_records",
+                "last_report_path",
+                "last_preview_pdf_bytes",
+                "last_preview_pdf_name",
+                "last_wo_ingest_results",
+                "last_wo_preview_bytes",
+                "last_wo_preview_name",
+                "selected_case_id",
+            ):
+                st.session_state.pop(k, None)
+            st.success(f"Cleared all data: {counts}")
+            st.rerun()
 
 
 def render_invoice_processing(
@@ -126,11 +149,12 @@ def render_invoice_processing(
 
             if st.button("Extract, Match & Classify Batch", type="primary", use_container_width=True):
                 raw_files = [(f.name, f.getvalue()) for f in uploaded_files]
-                with st.spinner("Running PyMuPDF/OCR + Ollama extraction, deterministic checks, and classification..."):
+                with st.spinner("Running PyMuPDF/OCR + Ollama extraction, guardrails, deterministic checks, and classification..."):
                     outcome = pipeline.process_batch(
                         raw_files,
                         actor="streamlit_user",
                         generate_report=True,
+                        auto_send_email=auto_send_email,
                     )
                 batch = outcome["batch"]
                 records = outcome["records"]
@@ -143,8 +167,18 @@ def render_invoice_processing(
                     f"Batch `{batch['batch_id']}` finished: {batch['processed_count']} succeeded, "
                     f"{batch['failed_count']} failed."
                 )
-                if outcome.get("report_path"):
-                    st.info(f"Excel report generated: `{outcome['report_path']}`")
+
+        if st.session_state.get("last_report_path"):
+            rep_path = Path(st.session_state["last_report_path"])
+            if rep_path.is_file():
+                st.download_button(
+                    label=f"⬇️ Download Excel Report ({rep_path.name})",
+                    data=rep_path.read_bytes(),
+                    file_name=rep_path.name,
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                )
 
         if st.session_state.get("last_batch_records"):
             st.subheader("Latest Batch Results")
@@ -291,6 +325,11 @@ def render_work_order_management(db: DatabaseManager) -> None:
                         f"**{res['filename']}** → `{wo['wo_number']}` ({res['status']}, v{wo['version']}) | "
                         f"Vendor: {wo['vendor_name']} | Approved: {wo['currency']} {wo['approved_amount']}"
                     )
+                    if res.get("reverified_cases"):
+                        st.info(
+                            "Automatically re-verified existing invoice(s) against this Work Order: "
+                            + ", ".join(res["reverified_cases"])
+                        )
                     with st.expander(f"Extracted Work Order Details: {wo['wo_number']}"):
                         st.json(wo)
 
@@ -301,7 +340,7 @@ def render_work_order_management(db: DatabaseManager) -> None:
     with tab_view:
         col_s, col_st = st.columns([3, 1])
         search_q = col_s.text_input("Search by WO#, Vendor, or Description", placeholder="e.g. WO-800075")
-        status_f = col_st.selectbox("Status", ["ALL", "APPROVED", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"])
+        status_f = col_st.selectbox("Status", ["ALL", "APPROVED", "IN_PROGRESS", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"])
         wos = wo_repo.list_all(search=search_q or None, status=status_f)
 
         if not wos:
@@ -312,6 +351,8 @@ def render_work_order_management(db: DatabaseManager) -> None:
                     {
                         "WO#": w["wo_number"],
                         "Vendor": w["vendor_name"],
+                        "Customer": w.get("customer_name") or "-",
+                        "Branch": w.get("branch_name") or w.get("site_location") or "-",
                         "Status": w["status"],
                         "Currency": w["currency"],
                         "Approved Amt": w["approved_amount"],
@@ -331,8 +372,11 @@ def render_work_order_management(db: DatabaseManager) -> None:
                 c1, c2 = st.columns(2)
                 with c1:
                     st.write(f"**Description:** {detail['description']}")
-                    st.write(f"**Vendor:** {detail['vendor_name']} (`{detail.get('vendor_email') or 'N/A'}`)")
-                    st.write(f"**Contract:** {detail.get('contract_reference') or 'None'} | **Site:** {detail.get('site_location') or 'N/A'}")
+                    st.write(f"**Assigned Vendor:** {detail['vendor_name']} (`{detail.get('vendor_email') or 'N/A'}`)")
+                    st.write(f"**Customer (Requested By):** {detail.get('customer_name') or 'N/A'}")
+                    st.write(f"**Branch / Site:** {detail.get('branch_name') or detail.get('site_location') or 'N/A'} | **Field Ticket:** {detail.get('field_ticket_ref') or 'N/A'}")
+                    st.write(f"**Authorized Scope:** {detail.get('authorized_scope') or 'Derived from items'}")
+                    st.write(f"**Contract:** {detail.get('contract_reference') or 'None'}")
                     st.write(f"**Completion Notes:** {detail.get('completion_notes') or 'None'}")
                 with c2:
                     st.write("**Authorized Line Items**")
@@ -360,11 +404,12 @@ def render_work_order_management(db: DatabaseManager) -> None:
             if cur:
                 with st.form("amend_wo_form"):
                     a1, a2, a3 = st.columns(3)
+                    wo_statuses = ["APPROVED", "IN_PROGRESS", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"]
                     new_status = a1.selectbox(
                         "Status",
-                        ["APPROVED", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"],
-                        index=["APPROVED", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"].index(cur["status"])
-                        if cur["status"] in ["APPROVED", "ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED", "CLOSED"]
+                        wo_statuses,
+                        index=wo_statuses.index(cur["status"])
+                        if cur["status"] in wo_statuses
                         else 0,
                     )
                     new_amt = a2.text_input("Approved Amount", value=cur["approved_amount"])

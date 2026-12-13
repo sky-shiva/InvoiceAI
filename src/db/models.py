@@ -66,10 +66,15 @@ CREATE TABLE IF NOT EXISTS work_orders (
     wo_number TEXT PRIMARY KEY,
     vendor_name TEXT NOT NULL,
     vendor_email TEXT,
+    customer_name TEXT,
     supplier_id TEXT,
     contract_reference TEXT,
     service_category TEXT NOT NULL DEFAULT 'Facilities Maintenance',
     site_location TEXT,
+    branch_name TEXT,
+    field_ticket_ref TEXT,
+    authorized_scope TEXT,
+    document_warning TEXT,
     description TEXT NOT NULL,
     issue_date TEXT NOT NULL,
     start_date TEXT NOT NULL,
@@ -199,6 +204,20 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 
 def init_schema(db: DatabaseManager) -> None:
-    """Create all tables and indexes if they do not already exist."""
+    """Create all tables and indexes if they do not already exist, and run safe column migrations."""
     with db.connection() as conn:
         conn.executescript(SCHEMA_SQL)
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(work_orders)").fetchall()
+        }
+        new_cols = {
+            "customer_name": "TEXT",
+            "branch_name": "TEXT",
+            "field_ticket_ref": "TEXT",
+            "authorized_scope": "TEXT",
+            "document_warning": "TEXT",
+        }
+        for col, col_type in new_cols.items():
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE work_orders ADD COLUMN {col} {col_type}")

@@ -18,10 +18,15 @@ class WorkOrderCreate(BaseModel):
     wo_number: str = Field(..., min_length=2)
     vendor_name: str
     vendor_email: str | None = None
+    customer_name: str | None = None
     supplier_id: str | None = None
     contract_reference: str | None = None
     service_category: str = "Facilities Maintenance"
     site_location: str | None = None
+    branch_name: str | None = None
+    field_ticket_ref: str | None = None
+    authorized_scope: str | None = None
+    document_warning: str | None = None
     description: str
     issue_date: str
     start_date: str
@@ -41,10 +46,15 @@ class WorkOrderCreate(BaseModel):
 class WorkOrderUpdate(BaseModel):
     vendor_name: str | None = None
     vendor_email: str | None = None
+    customer_name: str | None = None
     supplier_id: str | None = None
     contract_reference: str | None = None
     service_category: str | None = None
     site_location: str | None = None
+    branch_name: str | None = None
+    field_ticket_ref: str | None = None
+    authorized_scope: str | None = None
+    document_warning: str | None = None
     description: str | None = None
     issue_date: str | None = None
     start_date: str | None = None

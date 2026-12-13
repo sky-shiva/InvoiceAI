@@ -22,12 +22,14 @@ date_policy:
   retrospective_wo_policy: "needs_review"
   # Policy when service_date or invoice_date > work_order.completion_deadline
   expired_wo_policy: "hold"
-  # Allow invoicing before completion_date is populated? False = hold/pending completion
+  # If WO is APPROVED/IN_PROGRESS without completion_date, route to HOLD/REVIEW (not REJECT)
   require_wo_completion_status: true
   allowed_wo_statuses_for_payment:
     - "COMPLETED"
     - "APPROVED"
+    - "IN_PROGRESS"
     - "ACTIVE"
+    - "CLOSED"
 
 contract_policy:
   # Check rate card unit prices & permitted variance
@@ -83,6 +85,9 @@ email_policy:
   auto_send_enabled: false
   provider: "mock_mailbox"
   never_send_approval_on_failed_validation: true
+  # If Work Order/Supplier email is missing, allow sending exception alerts to a guardrailed
+  # extracted invoice email (never used for payment approval emails)
+  allow_extracted_email_fallback: true
   # Map classification / failure type to responsible Contact Directory role
   escalation_roles:
     missing_work_order: "Facilities Coordinator"

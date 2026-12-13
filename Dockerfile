@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # System dependencies for PyMuPDF, Tesseract OCR, and file type inspection
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
     tesseract-ocr \
     libtesseract-dev \
     libgl1 \
@@ -16,8 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+COPY requirements.txt requirements-guardrails.txt ./
+RUN pip install --upgrade pip && pip install -r requirements.txt && pip install -r requirements-guardrails.txt
 
 COPY . .
 

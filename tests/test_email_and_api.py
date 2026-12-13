@@ -30,7 +30,7 @@ def test_email_recipient_ignores_untrusted_invoice_email_and_blocks_false_approv
         extra_fields={"supplier_email": {"value": "attacker@untrusted.example.com", "confidence": 0.99}},
     )
     rec = pipeline.process_extracted_json(ext, "email_test.pdf", "hash_email_1")
-    assert rec["workflow_state"] == "HOLD"
+    assert rec["workflow_state"] == "REJECT"
 
     email_logs = EmailLogRepository(db).list_logs(case_id=rec["case_id"])
     assert len(email_logs) == 1
@@ -144,5 +144,30 @@ def test_fastapi_work_order_crud_amendment_and_sap_guard(db, test_settings, poli
         sap_resp = client.post("/api/v1/sap/payment-requests", json={"case_id": case_data["case_id"]})
         assert sap_resp.status_code == 200
         assert sap_resp.json()["status"] == "SUBMITTED_MOCK"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_extracted_email_fallback_and_admin_reset_endpoint(db, test_settings, policy):
+    pipeline = VerificationPipeline(db=db, settings=test_settings, policy=policy)
+    # Invoice references missing WO-000000, includes extracted supplier_email
+    ext = make_extraction(
+        invoice_number="INV-FALLBACK-EMAIL",
+        wo_ref="WO-000000",
+        extra_fields={"supplier_email": {"value": "vendor.contact@example.com", "confidence": 0.96}},
+    )
+    rec = pipeline.process_extracted_json(ext, "fallback.pdf", "hash_fallback_email")
+    logs = EmailLogRepository(db).list_logs(case_id=rec["case_id"])
+    assert len(logs) == 1
+    assert logs[0]["recipient"] == "vendor.contact@example.com"
+
+    # Admin reset-data endpoint wipes all Work Orders and invoice records
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        resp = client.post("/api/v1/admin/reset-data")
+        assert resp.status_code == 200
+        assert WorkOrderRepository(db).list_all() == []
+        assert InvoiceRepository(db).list_records() == []
     finally:
         app.dependency_overrides.clear()

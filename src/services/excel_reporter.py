@@ -96,8 +96,19 @@ def generate_excel_report(
         cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
     ws.row_dimensions[1].height = 28
 
+    # Deduplicate by case_id preserving order
+    seen_ids: set[str] = set()
+    unique_records: list[dict[str, Any]] = []
+    for r in records:
+        cid = str(r.get("case_id") or "")
+        if cid and cid in seen_ids:
+            continue
+        if cid:
+            seen_ids.add(cid)
+        unique_records.append(r)
+
     # Write rows
-    for row_idx, rec in enumerate(records, start=2):
+    for row_idx, rec in enumerate(unique_records, start=2):
         wo_num = rec.get("wo_number")
         wo = wo_lookup.get(wo_num.upper()) if isinstance(wo_num, str) else None
 
@@ -108,18 +119,15 @@ def generate_excel_report(
         elif isinstance(pay_req, dict):
             pay_req_obj = pay_req
         else:
+            is_pass = rec.get("workflow_state") == "AUTO_APPROVE"
             pay_req_obj = {
+                "sap_payment_generated": is_pass,
+                "classification": rec.get("classification"),
+                "validation_status": rec.get("workflow_state"),
                 "case_id": rec.get("case_id"),
                 "invoice_number": rec.get("invoice_number"),
                 "work_order_number": wo_num,
-                "vendor": rec.get("supplier_name"),
-                "currency": rec.get("currency"),
-                "invoice_amount": rec.get("invoice_amount"),
-                "approved_work_order_amount": rec.get("approved_amount"),
-                "payment_amount_requested": rec.get("payment_amount_requested"),
-                "line_items": [],
-                "validation_status": rec.get("workflow_state"),
-                "classification": rec.get("classification"),
+                "payment_amount_requested": rec.get("payment_amount_requested") if is_pass else None,
                 "flags": [],
             }
 
@@ -155,7 +163,7 @@ def generate_excel_report(
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
     ws.freeze_panes = "A2"
-    last_row = max(len(records) + 1, 1)
+    last_row = max(len(unique_records) + 1, 1)
     ws.auto_filter.ref = f"A1:F{last_row}"
 
     wb.save(str(target_path))

@@ -90,7 +90,11 @@ def render_comparison(db: DatabaseManager) -> None:
                     "wo_number": wo["wo_number"],
                     "version": wo["version"],
                     "status": wo["status"],
-                    "vendor_name": wo["vendor_name"],
+                    "assigned_vendor": wo["vendor_name"],
+                    "customer_requested_by": wo.get("customer_name"),
+                    "branch_name": wo.get("branch_name") or wo.get("site_location"),
+                    "field_ticket_ref": wo.get("field_ticket_ref"),
+                    "authorized_scope": wo.get("authorized_scope"),
                     "approved_amount": wo["approved_amount"],
                     "issue_date": wo["issue_date"],
                     "completion_deadline": wo["completion_deadline"],
@@ -98,6 +102,9 @@ def render_comparison(db: DatabaseManager) -> None:
                     "completion_notes": wo.get("completion_notes"),
                 }
             )
+            if comp.get("line_item_matches"):
+                st.write("**Item-Level Service & Quantity Matching**")
+                st.dataframe(pd.DataFrame(comp["line_item_matches"]), use_container_width=True, hide_index=True)
         else:
             st.error(
                 f"Work order not found for invoice `{rec.get('invoice_number') or rec['filename']}`: "
@@ -110,9 +117,11 @@ def render_comparison(db: DatabaseManager) -> None:
 
     left, right = st.columns(2)
     with left:
+        with st.expander("Security & NeMo Guardrails Scan"):
+            st.json(comp.get("guardrails") or {})
         with st.expander("Extracted Invoice JSON & Evidence"):
             st.json(rec.get("extraction_json") or {})
-        with st.expander("SAP-Ready Payment Request Payload (JSON)"):
+        with st.expander("SAP / Excel Payment Request (JSON)"):
             st.json(rec.get("payment_request_json") or {})
     with right:
         candidate_pdf = PROJECT_ROOT / rec["filename"]
@@ -154,9 +163,27 @@ def render_classification_results(db: DatabaseManager) -> None:
     )
     st.dataframe(df, use_container_width=True, hide_index=True)
 
+    # Quick Excel download right on Classification Results too
+    wo_map = {w["wo_number"].upper(): w for w in WorkOrderRepository(db).list_all()}
+    quick_xlsx = generate_excel_report(records, work_orders_by_num=wo_map, filename="latest_classification_report.xlsx")
+    st.download_button(
+        label="⬇️ Download Classification & Payment Excel (.xlsx)",
+        data=quick_xlsx.read_bytes(),
+        file_name=quick_xlsx.name,
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+    )
+
     rec = _pick_case(records, key="cls_case_pick")
     if not rec:
         return
+
+    if st.button(f"Delete Selected Record ({rec['case_id']})", type="secondary"):
+        inv_repo.delete_case(rec["case_id"])
+        audit_repo.log("INVOICE_CASE", rec["case_id"], "DELETED_UI", actor="ui_user")
+        st.session_state.pop("selected_case_id", None)
+        st.success(f"Deleted `{rec['case_id']}`.")
+        st.rerun()
 
     col_ov, col_sap = st.columns(2)
     with col_ov:
