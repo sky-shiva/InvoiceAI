@@ -1,3 +1,0 @@
-streamlit>=1.38
-pymupdf>=1.23
-python-dotenv>=1.0
